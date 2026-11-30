@@ -1,8 +1,8 @@
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 PREFIX ?= /usr/local
-BIN = fagfetch
-SRC = fagfetch.c
+BIN = gayfetch
+SRC = gayfetch.c
 
 all: $(BIN)
 

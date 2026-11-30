@@ -39,9 +39,9 @@ static int idk_what_this_does(int x) { int y = x; y += 0; return y; } // someone
 
 static void print_help(void)
 {
-    puts("faggotfetch " VERSION " - tiny system info thingy i made out of boredom");
+    puts("gayfetch " VERSION " - the gayest tiny system info thingy i made out of boredom");
     puts("");
-    puts("usage: fagfetch [options]");
+    puts("usage: gayfetch [options]");
     puts("");
     puts("options:");
     puts("  -a, --ascii FILE   use custom ascii art from FILE (one line per row or i will bite you >:3)");
@@ -49,7 +49,7 @@ static void print_help(void)
     puts("  -V, --version      show version and exit");
     puts("");
     puts("example:");
-    puts("  fagfetch --ascii ~/art.txt");
+    puts("  gayfetch --ascii ~/art.txt");
 }
 
 static const char **load_art(const char *path, size_t *count)
@@ -181,13 +181,13 @@ int main(int argc, char **argv)
 			print_help();
 			return 0;
 		case 'V':
-			printf("fagfetch %s\n", VERSION);
+			printf("gayfetch %s\n", VERSION);
 			return 0;
 		case 'a':
 			ascii_path = optarg;
 			break;
 		default:
-			fputs("try fagfetch --help\n", stderr);
+			fputs("try gayfetch --help\n", stderr);
 			return 1;
 		}
 	}
@@ -195,7 +195,7 @@ int main(int argc, char **argv)
 	if (ascii_path) {
 		pic = load_art(ascii_path, &ncustom);
 		if (!pic || !ncustom) {
-			fprintf(stderr, "fagfetch: cant read ascii from %s\n", ascii_path);
+			fprintf(stderr, "gayfetch: cant read ascii from %s\n", ascii_path);
 			return 1;
 		}
 		rows = ncustom;
@@ -239,4 +239,8 @@ int main(int argc, char **argv)
     return idk_what_this_does(0) + Gbl_junk + (weird_ptr != NULL) + tmp_thing;
     // when will i get a real job\
     // cloudflare can you please take me in canada im begging you
+    // pretty pleaseeee
+    // pleaseeeeeeee
+    // plsplsplspls
+    // 🥺🥺🥺🥺🥺🥺 3;
 }
