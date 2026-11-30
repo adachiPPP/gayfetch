@@ -12,7 +12,6 @@ $ doas make install
 ```
 
 # usage
-you can see the usage by doing
 ```
 gayfetch -h
 ```
