@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <glob.h>
@@ -9,10 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -220,6 +223,175 @@ static bool find_version(const char *text, char *out, size_t outsz)
 	return false;
 }
 
+static bool read_line_file(const char *path, char *out, size_t n)
+{
+	FILE *f = fopen(path, "r");
+
+	if (!f)
+		return false;
+	if (!fgets(out, (int)n, f)) {
+		fclose(f);
+		return false;
+	}
+	fclose(f);
+	trim(out);
+	return true;
+}
+
+static bool read_int_file(const char *path, int *value)
+{
+	FILE *f = fopen(path, "r");
+	bool ok;
+
+	if (!f)
+		return false;
+	ok = fscanf(f, "%d", value) == 1;
+	fclose(f);
+	return ok;
+}
+
+static bool json_string(const char *json, const char *key, char *out, size_t n)
+{
+	char needle[64];
+	const char *p;
+	const char *end;
+	size_t len;
+
+	snprintf(needle, sizeof needle, "\"%s\"", key);
+	p = strstr(json, needle);
+	if (!p)
+		return false;
+
+	p = strchr(p + strlen(needle), ':');
+	if (!p)
+		return false;
+
+	p++;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '"')
+		p++;
+
+	end = strchr(p, '"');
+	if (!end)
+		return false;
+
+	len = (size_t)(end - p);
+	if (len >= n)
+		len = n - 1;
+	memcpy(out, p, len);
+	out[len] = '\0';
+	return true;
+}
+
+static bool hypr_version_socket(char *out, size_t n)
+{
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+	char path[512];
+	char buf[8192];
+	struct sockaddr_un addr;
+	int fd;
+	ssize_t got;
+	size_t used = 0;
+
+	if (!runtime || !sig)
+		return false;
+
+	snprintf(path, sizeof path, "%s/hypr/%s/.socket.sock", runtime, sig);
+	if (strlen(path) >= sizeof addr.sun_path)
+		return false;
+
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return false;
+
+	memset(&addr, 0, sizeof addr);
+	addr.sun_family = AF_UNIX;
+	memcpy(addr.sun_path, path, strlen(path) + 1);
+
+	if (connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+		close(fd);
+		return false;
+	}
+
+	if (write(fd, "j/version", 9) != 9) {
+		close(fd);
+		return false;
+	}
+
+	while (used < sizeof buf - 1 &&
+	       (got = read(fd, buf + used, sizeof buf - 1 - used)) > 0)
+		used += (size_t)got;
+
+	close(fd);
+	buf[used] = '\0';
+
+	if (!json_string(buf, "tag", out, n))
+		return json_string(buf, "version", out, n);
+
+	if (out[0] == 'v')
+		memmove(out, out + 1, strlen(out));
+	return out[0] != '\0';
+}
+
+static bool kitty_version_file(char *out, size_t n)
+{
+	const char *dir = getenv("KITTY_INSTALLATION_DIR");
+	char path[512];
+	char line[512];
+	FILE *f;
+
+	if (dir && *dir)
+		snprintf(path, sizeof path, "%s/kitty/constants.py", dir);
+	else
+		copy_str(path, sizeof path, "/usr/lib/kitty/kitty/constants.py");
+
+	f = fopen(path, "r");
+	if (!f)
+		return false;
+
+	while (fgets(line, sizeof line, f)) {
+		char *p = strstr(line, "version: Version = Version(");
+
+		if (p) {
+			int major, minor, patch;
+
+			p += strlen("version: Version = Version(");
+			if (sscanf(p, "%d, %d, %d", &major, &minor, &patch) == 3) {
+				snprintf(out, n, "%d.%d.%d", major, minor, patch);
+				fclose(f);
+				return true;
+			}
+			break;
+		}
+	}
+
+	fclose(f);
+	return false;
+}
+
+static bool zsh_version_dir(char *out, size_t n)
+{
+	DIR *d = opendir("/usr/share/zsh");
+	struct dirent *entry;
+	bool found = false;
+
+	if (!d)
+		return false;
+
+	while ((entry = readdir(d))) {
+		if (isdigit((unsigned char)entry->d_name[0]) &&
+		    strchr(entry->d_name, '.')) {
+			copy_str(out, n, entry->d_name);
+			found = true;
+			break;
+		}
+	}
+	closedir(d);
+	return found;
+}
+
 static void detect_user(char *out, size_t n)
 {
 	struct passwd *pw = getpwuid(getuid());
@@ -365,23 +537,25 @@ static void detect_wm(char *out, size_t n)
 		suffix = " (X11)";
 
 	if (getenv("HYPRLAND_INSTANCE_SIGNATURE")) {
-		if (run_cmd("hyprctl version 2>/dev/null", buf, sizeof buf)) {
-			char *tag = strstr(buf, "Tag: ");
-			if (tag) {
-				char *end;
-				tag += 5;
-				if (*tag == 'v')
-					tag++;
-				end = strchr(tag, ',');
-				if (end)
-					*end = '\0';
-				trim(tag);
-				copy_str(version, sizeof version, tag);
-			}
-			if (!version[0]) {
-				char *p = strstr(buf, "Hyprland ");
-				if (p)
-					find_version(p + 9, version, sizeof version);
+		if (!hypr_version_socket(version, sizeof version)) {
+			if (run_cmd("hyprctl version 2>/dev/null", buf, sizeof buf)) {
+				char *tag = strstr(buf, "Tag: ");
+				if (tag) {
+					char *end;
+					tag += 5;
+					if (*tag == 'v')
+						tag++;
+					end = strchr(tag, ',');
+					if (end)
+						*end = '\0';
+					trim(tag);
+					copy_str(version, sizeof version, tag);
+				}
+				if (!version[0]) {
+					char *p = strstr(buf, "Hyprland ");
+					if (p)
+						find_version(p + 9, version, sizeof version);
+				}
 			}
 		}
 		if (version[0])
@@ -433,14 +607,17 @@ static void detect_term(char *out, size_t n)
 {
 	const char *term_program = getenv("TERM_PROGRAM");
 	const char *term_version = getenv("TERM_PROGRAM_VERSION");
+	const char *terminal = getenv("TERMINAL");
 	const char *term = getenv("TERM");
 	char buf[1024];
 	char version[128];
 
 	if (getenv("KITTY_WINDOW_ID") || getenv("KITTY_PID") ||
-	    (term && strstr(term, "kitty"))) {
-		if (run_cmd("kitty --version 2>/dev/null", buf, sizeof buf) &&
-		    find_version(buf, version, sizeof version))
+	    (term && strstr(term, "kitty")) ||
+	    (terminal && strstr(terminal, "kitty"))) {
+		if (kitty_version_file(version, sizeof version) ||
+		    (run_cmd("kitty --version 2>/dev/null", buf, sizeof buf) &&
+		     find_version(buf, version, sizeof version)))
 			snprintf(out, n, "kitty %s", version);
 		else
 			copy_str(out, n, "kitty");
@@ -455,7 +632,8 @@ static void detect_term(char *out, size_t n)
 		return;
 	}
 
-	if (term && strstr(term, "alacritty")) {
+	if ((term && strstr(term, "alacritty")) ||
+	    (terminal && strstr(terminal, "alacritty"))) {
 		if (run_cmd("alacritty --version 2>/dev/null", buf, sizeof buf) &&
 		    find_version(buf, version, sizeof version))
 			snprintf(out, n, "alacritty %s", version);
@@ -464,7 +642,8 @@ static void detect_term(char *out, size_t n)
 		return;
 	}
 
-	if (term && strstr(term, "foot")) {
+	if ((term && strstr(term, "foot")) ||
+	    (terminal && strstr(terminal, "foot"))) {
 		if (run_cmd("foot --version 2>/dev/null", buf, sizeof buf) &&
 		    find_version(buf, version, sizeof version))
 			snprintf(out, n, "foot %s", version);
@@ -494,6 +673,11 @@ static void detect_shell(char *out, size_t n)
 
 	base = strrchr(shell, '/');
 	base = base ? base + 1 : shell;
+
+	if (strcmp(base, "zsh") == 0 && zsh_version_dir(version, sizeof version)) {
+		snprintf(out, n, "%s %s", base, version);
+		return;
+	}
 
 	snprintf(cmd, sizeof cmd, "'%s' --version 2>/dev/null", shell);
 	if (run_cmd(cmd, buf, sizeof buf) &&
@@ -625,73 +809,154 @@ static void detect_disk(char *out, size_t n)
 	}
 }
 
-static bool parse_quoted(const char **cursor, char *out, size_t n)
+static bool read_pci_id(const char *path, char *out, size_t n)
 {
-	const char *p = *cursor;
+	char line[64];
+	unsigned int id;
 
-	while (*p == ' ' || *p == '\t')
-		p++;
-
-	if (*p != '"')
+	if (!read_line_file(path, line, sizeof line))
 		return false;
-	p++;
+	if (sscanf(line, "0x%x", &id) != 1 && sscanf(line, "%x", &id) != 1)
+		return false;
 
-	{
-		const char *end = strchr(p, '"');
-		size_t len;
-
-		if (!end)
-			return false;
-
-		len = (size_t)(end - p);
-		if (len >= n)
-			len = n - 1;
-		memcpy(out, p, len);
-		out[len] = '\0';
-		*cursor = end + 1;
-		return true;
-	}
+	snprintf(out, n, "%04x", id);
+	return true;
 }
 
-static int gpu_freq_for_slot(const char *slot)
+static bool pci_lookup(const char *vendor, const char *device, char *out, size_t n)
 {
-	char pattern[512];
-	glob_t matches;
-	int freq = 0;
+	static const char *const paths[] = {
+		"/usr/share/hwdata/pci.ids",
+		"/usr/share/misc/pci.ids",
+		"/usr/share/pci.ids",
+	};
+	char line[512];
 	size_t i;
 
-	snprintf(pattern, sizeof pattern,
-		 "/sys/bus/pci/devices/0000:%s/drm/card*/gt_max_freq_mhz", slot);
+	for (i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+		FILE *f = fopen(paths[i], "r");
+		bool in_vendor = false;
 
-	if (glob(pattern, 0, NULL, &matches) != 0)
-		return 0;
+		if (!f)
+			continue;
 
-	for (i = 0; i < matches.gl_pathc; i++) {
-		FILE *f = fopen(matches.gl_pathv[i], "r");
-		int value;
-		if (f) {
-			if (fscanf(f, "%d", &value) == 1 && value > freq)
-				freq = value;
+		while (fgets(line, sizeof line, f)) {
+			if (!in_vendor) {
+				if (line[0] == '\t' || line[0] == '#' || line[0] == '\n')
+					continue;
+				if (strncmp(line, vendor, 4) == 0 &&
+				    isspace((unsigned char)line[4]))
+					in_vendor = true;
+			} else {
+				if (line[0] == '#' || line[0] == '\n')
+					continue;
+				if (line[0] != '\t')
+					break;
+				if (strncmp(line + 1, device, 4) == 0 &&
+				    isspace((unsigned char)line[5])) {
+					char *name = line + 5;
+					while (*name == ' ' || *name == '\t')
+						name++;
+					copy_str(out, n, name);
+					trim(out);
+					fclose(f);
+					return true;
+				}
+			}
+		}
+		fclose(f);
+	}
+
+	return false;
+}
+
+static const char *gpu_brand(const char *vendor)
+{
+	if (strcmp(vendor, "10de") == 0)
+		return "NVIDIA";
+	if (strcmp(vendor, "8086") == 0)
+		return "Intel";
+	if (strcmp(vendor, "1002") == 0)
+		return "AMD";
+	return "GPU";
+}
+
+static bool nvidia_model(const char *slot, char *out, size_t n)
+{
+	char path[256];
+	char line[256];
+	FILE *f;
+
+	if (!slot[0])
+		return false;
+
+	snprintf(path, sizeof path,
+		 "/proc/driver/nvidia/gpus/%s/information", slot);
+	f = fopen(path, "r");
+	if (!f)
+		return false;
+
+	while (fgets(line, sizeof line, f)) {
+		if (strncmp(line, "Model:", 6) == 0) {
+			char *name = line + 6;
+			trim(name);
+			copy_str(out, n, name);
 			fclose(f);
+			return true;
 		}
 	}
-	globfree(&matches);
+
+	fclose(f);
+	return false;
+}
+
+static bool gpu_slot(const char *card, char *out, size_t n)
+{
+	char path[512];
+	char line[256];
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/device/uevent", card);
+	f = fopen(path, "r");
+	if (!f)
+		return false;
+
+	while (fgets(line, sizeof line, f)) {
+		if (strncmp(line, "PCI_SLOT_NAME=", 14) == 0) {
+			char *slot = line + 14;
+			trim(slot);
+			copy_str(out, n, slot);
+			fclose(f);
+			return true;
+		}
+	}
+
+	fclose(f);
+	return false;
+}
+
+static int gpu_freq_for_card(const char *card)
+{
+	char path[512];
+	int freq = 0;
+	int value;
+
+	snprintf(path, sizeof path, "%s/gt_max_freq_mhz", card);
+	if (read_int_file(path, &value) && value > freq)
+		freq = value;
+
+	snprintf(path, sizeof path, "%s/gt_boost_freq_mhz", card);
+	if (read_int_file(path, &value) && value > freq)
+		freq = value;
+
 	return freq;
 }
 
-static void gpu_name(const char *vendor, const char *device, char *out, size_t n)
+static void gpu_name(const char *brand, const char *device, char *out, size_t n)
 {
-	const char *brand = "GPU";
 	char model[200];
 	const char *left = strchr(device, '[');
 	const char *right = left ? strchr(left, ']') : NULL;
-
-	if (strstr(vendor, "NVIDIA"))
-		brand = "NVIDIA";
-	else if (strstr(vendor, "Intel"))
-		brand = "Intel";
-	else if (strstr(vendor, "AMD") || strstr(vendor, "Advanced Micro Devices"))
-		brand = "AMD";
 
 	if (left && right && right > left + 1) {
 		size_t len = (size_t)(right - left - 1);
@@ -710,11 +975,11 @@ static void gpu_name(const char *vendor, const char *device, char *out, size_t n
 		snprintf(out, n, "%s %s", brand, model);
 }
 
-static bool gpu_is_integrated(const char *vendor, const char *name)
+static bool gpu_is_integrated(const char *brand, const char *name)
 {
-	if (strstr(vendor, "Intel"))
+	if (strcmp(brand, "Intel") == 0)
 		return true;
-	if (strstr(vendor, "AMD") || strstr(vendor, "Advanced Micro Devices"))
+	if (strcmp(brand, "AMD") == 0)
 		return !strstr(name, "RX ") && !strstr(name, "Radeon Pro");
 	return false;
 }
@@ -731,76 +996,95 @@ static void add_gpu_value(const char *name, int freq, bool integrated)
 			snprintf(clocks, sizeof clocks, " @ %d MHz", freq);
 	}
 
-	snprintf(value, sizeof value, "%s%s [%s]", name, clocks,
+	snprintf(value, sizeof value, "%.200s%s [%s]", name, clocks,
 		 integrated ? "Integrated" : "Discrete");
 	add_row(ICON_GPU, "gpu", "%s", value);
 }
 
+static bool is_drm_card(const char *path)
+{
+	const char *name = strrchr(path, '/');
+	const char *p;
+
+	if (!name)
+		return false;
+	name++;
+
+	if (strncmp(name, "card", 4) != 0)
+		return false;
+	for (p = name + 4; *p; p++) {
+		if (!isdigit((unsigned char)*p))
+			return false;
+	}
+	return *p == '\0' && p != name + 4;
+}
+
 static void detect_gpus(void)
 {
-	char buf[8192];
-	int nvidia_count = 0;
+	struct {
+		char name[256];
+		int freq;
+		bool integrated;
+	} gpus[8];
 	int gpu_count = 0;
+	glob_t cards;
+	size_t i;
+	int pass;
 
-	if (run_cmd("nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null",
-		    buf, sizeof buf)) {
-		char *save = NULL;
-		char *line = strtok_r(buf, "\r\n", &save);
+	if (glob("/sys/class/drm/card*", 0, NULL, &cards) == 0) {
+		for (i = 0; i < cards.gl_pathc && gpu_count < 8; i++) {
+			const char *card = cards.gl_pathv[i];
+			char path[512];
+			char vendor_id[16];
+			char device_id[16];
+			char slot[64] = "";
+			char device_name[256];
+			const char *brand;
+			bool integrated;
+			int freq;
 
-		while (line) {
-			trim(line);
-			if (*line) {
-				add_gpu_value(line, 0, false);
-				nvidia_count++;
-				gpu_count++;
+			if (!is_drm_card(card))
+				continue;
+
+			snprintf(path, sizeof path, "%s/device/vendor", card);
+			if (!read_pci_id(path, vendor_id, sizeof vendor_id))
+				continue;
+			snprintf(path, sizeof path, "%s/device/device", card);
+			if (!read_pci_id(path, device_id, sizeof device_id))
+				continue;
+
+			gpu_slot(card, slot, sizeof slot);
+			brand = gpu_brand(vendor_id);
+
+			if (strcmp(brand, "NVIDIA") == 0 &&
+			    nvidia_model(slot, device_name, sizeof device_name)) {
+				/* /proc already gives the marketing name. */
+			} else if (pci_lookup(vendor_id, device_id, device_name,
+					      sizeof device_name)) {
+				char full_name[256];
+				gpu_name(brand, device_name, full_name, sizeof full_name);
+				copy_str(device_name, sizeof device_name, full_name);
+			} else {
+				snprintf(device_name, sizeof device_name, "%s GPU", brand);
 			}
-			line = strtok_r(NULL, "\r\n", &save);
+
+			integrated = gpu_is_integrated(brand, device_name);
+			freq = gpu_freq_for_card(card);
+
+			copy_str(gpus[gpu_count].name, sizeof gpus[gpu_count].name,
+				 device_name);
+			gpus[gpu_count].freq = freq;
+			gpus[gpu_count].integrated = integrated;
+			gpu_count++;
 		}
+		globfree(&cards);
 	}
 
-	if (run_cmd("lspci -mm 2>/dev/null", buf, sizeof buf)) {
-		char *save = NULL;
-		char *line = strtok_r(buf, "\r\n", &save);
-
-		while (line) {
-			char slot[64], cls[128], vendor[128], device[256];
-			char name[256];
-			const char *p;
-			size_t slot_len = 0;
-
-			while (line[slot_len] && !isspace((unsigned char)line[slot_len]) &&
-			       slot_len < sizeof slot - 1) {
-				slot[slot_len] = line[slot_len];
-				slot_len++;
-			}
-			slot[slot_len] = '\0';
-			p = line + slot_len;
-
-			if (parse_quoted(&p, cls, sizeof cls) &&
-			    parse_quoted(&p, vendor, sizeof vendor) &&
-			    parse_quoted(&p, device, sizeof device)) {
-				bool integrated;
-				int freq;
-
-				if (!strstr(cls, "VGA") && !strstr(cls, "3D") &&
-				    !strstr(cls, "Display")) {
-					line = strtok_r(NULL, "\r\n", &save);
-					continue;
-				}
-
-				if (nvidia_count > 0 && strstr(vendor, "NVIDIA")) {
-					line = strtok_r(NULL, "\r\n", &save);
-					continue;
-				}
-
-				gpu_name(vendor, device, name, sizeof name);
-				integrated = gpu_is_integrated(vendor, name);
-				freq = gpu_freq_for_slot(slot);
-				add_gpu_value(name, freq, integrated);
-				gpu_count++;
-			}
-
-			line = strtok_r(NULL, "\r\n", &save);
+	for (pass = 0; pass < 2; pass++) {
+		for (i = 0; i < (size_t)gpu_count; i++) {
+			if (gpus[i].integrated == (pass == 1))
+				add_gpu_value(gpus[i].name, gpus[i].freq,
+					      gpus[i].integrated);
 		}
 	}
 
