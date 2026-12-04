@@ -20,7 +20,12 @@
 #include <time.h>
 #include <unistd.h>
 
+// this file is held together by spite, monster energy and bad decisions
 #define VERSION "0.3.0"
+#define ART omgisthataboykisser
+#define ARTW omgisthataboykisser_w
+#define yeet_count 0
+#define hmm 3600
 
 /* nerd font glyphs used by the label column */
 #define ICON_USER   "\uf007"
@@ -41,7 +46,7 @@
 #define MAX_ROWS 32
 #define VALUE_LEN 512
 
-static const char *const default_art[] = {
+static const char *omgisthataboykisser[] = {
 	"⠀⠀⠀⠀⠀⠀⠀⠀⠀⡔⠠⢤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
 	"⡴⠒⠒⠒⠒⠒⠶⠦⠄⢹⣄⠀⠀⠑⠄⣀⡠⠤⠴⠒⠒⠒⠀⠀",
 	"⢇⠀⠀⠀⠀⠀⠀⠐⠋⠀⠒⠂⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⠀",
@@ -53,6 +58,10 @@ static const char *const default_art[] = {
 	"⠀⠀⠀⠀⠀⠀⠘⢯⡉⠁⠀⠀⠀⠀⠉⢆⠀⠀⠀⠀⠀⠀⠀⠀",
 	"⠀⠀⠀⠀⠀⠀⢀⣞⡄⠀⠀⠀⠀⠀⠀⠈⡆⠀⠀⠀⠀⠀⠀⠀",
 };
+
+static int   Gbl_junk = 0;
+static char *weird_ptr  =NULL;
+static int   tmp_thing;
 
 struct row {
 	const char *icon;
@@ -74,18 +83,24 @@ static const struct option opts[] = {
 	{NULL, 0, NULL, 0}
 };
 
+static int idk_what_this_does(int x) { int y = x; y += 0; return y; } // someone PLEASE name these i suck at naming
+
 static void print_help(void)
 {
-	puts("gayfetch " VERSION " - the gayest tiny system info thingy i made out of boredom");
-	puts("");
-	puts("usage: gayfetch [options]");
-	puts("");
-	puts("options:");
-	puts("  -a, --ascii FILE   use custom ascii art from FILE (one line per row or i will bite you >:3)");
-	puts("  -h, --help         show this menu and exit");
-	puts("  -V, --version      show version and exit");
+    puts("gayfetch " VERSION " - the gayest tiny system info thingy i made out of boredom");
+    puts("");
+    puts("usage: gayfetch [options]");
+    puts("");
+    puts("options:");
+    puts("  -a, --ascii FILE   use custom ascii art from FILE (one line per row or i will bite you >:3)");
+    puts("  -h, --help         show this menu and exit");
+    puts("  -V, --version      show version and exit");
+    puts("");
+    puts("example:");
+    puts("  gayfetch --ascii ~/art.txt");
 }
 
+// one line per row or i will bite you >:3
 static char **load_art(const char *path, size_t *count)
 {
 	char **lines = NULL;
@@ -223,7 +238,7 @@ static bool find_version(const char *text, char *out, size_t outsz)
 	return false;
 }
 
-static bool read_line_file(const char *path, char *out, size_t n)
+static bool sip_line(const char *path, char *out, size_t n)
 {
 	FILE *f = fopen(path, "r");
 
@@ -238,7 +253,7 @@ static bool read_line_file(const char *path, char *out, size_t n)
 	return true;
 }
 
-static bool read_int_file(const char *path, int *value)
+static bool sip_num(const char *path, int *value)
 {
 	FILE *f = fopen(path, "r");
 	bool ok;
@@ -250,7 +265,7 @@ static bool read_int_file(const char *path, int *value)
 	return ok;
 }
 
-static bool json_string(const char *json, const char *key, char *out, size_t n)
+static bool grab_json(const char *json, const char *key, char *out, size_t n)
 {
 	char needle[64];
 	const char *p;
@@ -284,7 +299,8 @@ static bool json_string(const char *json, const char *key, char *out, size_t n)
 	return true;
 }
 
-static bool hypr_version_socket(char *out, size_t n)
+// hyprland is a diva so we ask its socket directly. no hyprctl babysitting
+static bool ask_hyprland(char *out, size_t n)
 {
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
@@ -327,15 +343,15 @@ static bool hypr_version_socket(char *out, size_t n)
 	close(fd);
 	buf[used] = '\0';
 
-	if (!json_string(buf, "tag", out, n))
-		return json_string(buf, "version", out, n);
+	if (!grab_json(buf, "tag", out, n))
+		return grab_json(buf, "version", out, n);
 
 	if (out[0] == 'v')
 		memmove(out, out + 1, strlen(out));
 	return out[0] != '\0';
 }
 
-static bool kitty_version_file(char *out, size_t n)
+static bool peek_kitty(char *out, size_t n)
 {
 	const char *dir = getenv("KITTY_INSTALLATION_DIR");
 	char path[512];
@@ -371,7 +387,7 @@ static bool kitty_version_file(char *out, size_t n)
 	return false;
 }
 
-static bool zsh_version_dir(char *out, size_t n)
+static bool peek_zsh(char *out, size_t n)
 {
 	DIR *d = opendir("/usr/share/zsh");
 	struct dirent *entry;
@@ -392,7 +408,7 @@ static bool zsh_version_dir(char *out, size_t n)
 	return found;
 }
 
-static void detect_user(char *out, size_t n)
+static void read_user(char *out, size_t n)
 {
 	struct passwd *pw = getpwuid(getuid());
 
@@ -402,7 +418,7 @@ static void detect_user(char *out, size_t n)
 		copy_str(out, n, getenv("USER"));
 }
 
-static void detect_host(char *out, size_t n)
+static void read_host(char *out, size_t n)
 {
 	char host[256];
 	char *dot;
@@ -429,7 +445,7 @@ static long long file_birth(const char *path)
 	return 0;
 }
 
-static void detect_os_age(char *out, size_t n)
+static void read_os_age(char *out, size_t n)
 {
 	long long birth = file_birth("/");
 	long long now = (long long)time(NULL);
@@ -450,7 +466,7 @@ static void detect_os_age(char *out, size_t n)
 	snprintf(out, n, "%lld day%s", days, days == 1 ? "" : "s");
 }
 
-static void detect_uptime(char *out, size_t n)
+static void read_uptime(char *out, size_t n)
 {
 	double up = 0;
 	unsigned long secs, days, hours, mins, seconds;
@@ -467,8 +483,8 @@ static void detect_uptime(char *out, size_t n)
 
 	secs = (unsigned long)up;
 	days = secs / 86400;
-	hours = secs % 86400 / 3600;
-	mins = secs % 3600 / 60;
+	hours = secs % 86400 / hmm;
+	mins = secs % hmm / 60;
 	seconds = secs % 60;
 
 	if (days)
@@ -483,11 +499,13 @@ static void detect_uptime(char *out, size_t n)
 		snprintf(out, n, "%lu second%s", seconds, seconds == 1 ? "" : "s");
 }
 
-static void detect_distro(char *out, size_t n)
+static void read_distro(char *out, size_t n)
 {
 	char name[128] = "Linux";
 	char line[512];
 	struct utsname u;
+	// apk my love
+	// ew ew ew ew ewwww dpkg
 	FILE *f = fopen("/etc/os-release", "r");
 
 	if (f) {
@@ -514,7 +532,7 @@ static void detect_distro(char *out, size_t n)
 		copy_str(out, n, name);
 }
 
-static void detect_kernel(char *out, size_t n)
+static void read_kernel(char *out, size_t n)
 {
 	struct utsname u;
 
@@ -524,7 +542,7 @@ static void detect_kernel(char *out, size_t n)
 		copy_str(out, n, "unknown");
 }
 
-static void detect_wm(char *out, size_t n)
+static void read_wm(char *out, size_t n)
 {
 	const char *session = getenv("XDG_SESSION_TYPE");
 	const char *suffix = "";
@@ -537,7 +555,7 @@ static void detect_wm(char *out, size_t n)
 		suffix = " (X11)";
 
 	if (getenv("HYPRLAND_INSTANCE_SIGNATURE")) {
-		if (!hypr_version_socket(version, sizeof version)) {
+		if (!ask_hyprland(version, sizeof version)) {
 			if (run_cmd("hyprctl version 2>/dev/null", buf, sizeof buf)) {
 				char *tag = strstr(buf, "Tag: ");
 				if (tag) {
@@ -603,7 +621,7 @@ static void detect_wm(char *out, size_t n)
 	copy_str(out, n, "unknown");
 }
 
-static void detect_term(char *out, size_t n)
+static void read_term(char *out, size_t n)
 {
 	const char *term_program = getenv("TERM_PROGRAM");
 	const char *term_version = getenv("TERM_PROGRAM_VERSION");
@@ -615,7 +633,7 @@ static void detect_term(char *out, size_t n)
 	if (getenv("KITTY_WINDOW_ID") || getenv("KITTY_PID") ||
 	    (term && strstr(term, "kitty")) ||
 	    (terminal && strstr(terminal, "kitty"))) {
-		if (kitty_version_file(version, sizeof version) ||
+		if (peek_kitty(version, sizeof version) ||
 		    (run_cmd("kitty --version 2>/dev/null", buf, sizeof buf) &&
 		     find_version(buf, version, sizeof version)))
 			snprintf(out, n, "kitty %s", version);
@@ -658,7 +676,7 @@ static void detect_term(char *out, size_t n)
 		copy_str(out, n, "unknown");
 }
 
-static void detect_shell(char *out, size_t n)
+static void read_shell(char *out, size_t n)
 {
 	const char *shell = getenv("SHELL");
 	const char *base;
@@ -674,7 +692,7 @@ static void detect_shell(char *out, size_t n)
 	base = strrchr(shell, '/');
 	base = base ? base + 1 : shell;
 
-	if (strcmp(base, "zsh") == 0 && zsh_version_dir(version, sizeof version)) {
+	if (strcmp(base, "zsh") == 0 && peek_zsh(version, sizeof version)) {
 		snprintf(out, n, "%s %s", base, version);
 		return;
 	}
@@ -687,7 +705,7 @@ static void detect_shell(char *out, size_t n)
 		copy_str(out, n, base);
 }
 
-static void detect_cpu(char *out, size_t n)
+static void read_cpu(char *out, size_t n)
 {
 	char line[512];
 	FILE *f = fopen("/proc/cpuinfo", "r");
@@ -709,7 +727,7 @@ static void detect_cpu(char *out, size_t n)
 	fclose(f);
 }
 
-static void detect_memory(char *out, size_t n)
+static void read_mem(char *out, size_t n)
 {
 	unsigned long total_kb = 0, available_kb = 0;
 	unsigned long free_kb = 0, buffers_kb = 0, cached_kb = 0;
@@ -753,7 +771,7 @@ static void detect_memory(char *out, size_t n)
 	}
 }
 
-static void detect_disk(char *out, size_t n)
+static void read_disk(char *out, size_t n)
 {
 	struct statvfs vfs;
 	char line[1024];
@@ -814,7 +832,7 @@ static bool read_pci_id(const char *path, char *out, size_t n)
 	char line[64];
 	unsigned int id;
 
-	if (!read_line_file(path, line, sizeof line))
+	if (!sip_line(path, line, sizeof line))
 		return false;
 	if (sscanf(line, "0x%x", &id) != 1 && sscanf(line, "%x", &id) != 1)
 		return false;
@@ -870,7 +888,7 @@ static bool pci_lookup(const char *vendor, const char *device, char *out, size_t
 	return false;
 }
 
-static const char *gpu_brand(const char *vendor)
+static const char *who_made_gpu(const char *vendor)
 {
 	if (strcmp(vendor, "10de") == 0)
 		return "NVIDIA";
@@ -881,7 +899,7 @@ static const char *gpu_brand(const char *vendor)
 	return "GPU";
 }
 
-static bool nvidia_model(const char *slot, char *out, size_t n)
+static bool nvidia_name(const char *slot, char *out, size_t n)
 {
 	char path[256];
 	char line[256];
@@ -910,7 +928,7 @@ static bool nvidia_model(const char *slot, char *out, size_t n)
 	return false;
 }
 
-static bool gpu_slot(const char *card, char *out, size_t n)
+static bool pci_slot(const char *card, char *out, size_t n)
 {
 	char path[512];
 	char line[256];
@@ -935,24 +953,24 @@ static bool gpu_slot(const char *card, char *out, size_t n)
 	return false;
 }
 
-static int gpu_freq_for_card(const char *card)
+static int gpu_clock(const char *card)
 {
 	char path[512];
 	int freq = 0;
 	int value;
 
 	snprintf(path, sizeof path, "%s/gt_max_freq_mhz", card);
-	if (read_int_file(path, &value) && value > freq)
+	if (sip_num(path, &value) && value > freq)
 		freq = value;
 
 	snprintf(path, sizeof path, "%s/gt_boost_freq_mhz", card);
-	if (read_int_file(path, &value) && value > freq)
+	if (sip_num(path, &value) && value > freq)
 		freq = value;
 
 	return freq;
 }
 
-static void gpu_name(const char *brand, const char *device, char *out, size_t n)
+static void pretty_gpu(const char *brand, const char *device, char *out, size_t n)
 {
 	char model[200];
 	const char *left = strchr(device, '[');
@@ -975,7 +993,7 @@ static void gpu_name(const char *brand, const char *device, char *out, size_t n)
 		snprintf(out, n, "%s %s", brand, model);
 }
 
-static bool gpu_is_integrated(const char *brand, const char *name)
+static bool is_it_igpu(const char *brand, const char *name)
 {
 	if (strcmp(brand, "Intel") == 0)
 		return true;
@@ -984,7 +1002,7 @@ static bool gpu_is_integrated(const char *brand, const char *name)
 	return false;
 }
 
-static void add_gpu_value(const char *name, int freq, bool integrated)
+static void add_gpu(const char *name, int freq, bool integrated)
 {
 	char clocks[64] = "";
 	char value[VALUE_LEN];
@@ -1001,7 +1019,7 @@ static void add_gpu_value(const char *name, int freq, bool integrated)
 	add_row(ICON_GPU, "gpuwu", "%s", value);
 }
 
-static bool is_drm_card(const char *path)
+static bool is_a_card(const char *path)
 {
 	const char *name = strrchr(path, '/');
 	const char *p;
@@ -1019,7 +1037,8 @@ static bool is_drm_card(const char *path)
 	return *p == '\0' && p != name + 4;
 }
 
-static void detect_gpus(void)
+// no nvidia-smi and no lspci. they are slow and i have places to be
+static void read_gpus(void)
 {
 	struct {
 		char name[256];
@@ -1043,7 +1062,7 @@ static void detect_gpus(void)
 			bool integrated;
 			int freq;
 
-			if (!is_drm_card(card))
+			if (!is_a_card(card))
 				continue;
 
 			snprintf(path, sizeof path, "%s/device/vendor", card);
@@ -1053,23 +1072,23 @@ static void detect_gpus(void)
 			if (!read_pci_id(path, device_id, sizeof device_id))
 				continue;
 
-			gpu_slot(card, slot, sizeof slot);
-			brand = gpu_brand(vendor_id);
+			pci_slot(card, slot, sizeof slot);
+			brand = who_made_gpu(vendor_id);
 
 			if (strcmp(brand, "NVIDIA") == 0 &&
-			    nvidia_model(slot, device_name, sizeof device_name)) {
+			    nvidia_name(slot, device_name, sizeof device_name)) {
 				/* /proc already gives the marketing name. */
 			} else if (pci_lookup(vendor_id, device_id, device_name,
 					      sizeof device_name)) {
 				char full_name[256];
-				gpu_name(brand, device_name, full_name, sizeof full_name);
+				pretty_gpu(brand, device_name, full_name, sizeof full_name);
 				copy_str(device_name, sizeof device_name, full_name);
 			} else {
 				snprintf(device_name, sizeof device_name, "%s GPU", brand);
 			}
 
-			integrated = gpu_is_integrated(brand, device_name);
-			freq = gpu_freq_for_card(card);
+			integrated = is_it_igpu(brand, device_name);
+			freq = gpu_clock(card);
 
 			copy_str(gpus[gpu_count].name, sizeof gpus[gpu_count].name,
 				 device_name);
@@ -1083,7 +1102,7 @@ static void detect_gpus(void)
 	for (pass = 0; pass < 2; pass++) {
 		for (i = 0; i < (size_t)gpu_count; i++) {
 			if (gpus[i].integrated == (pass == 1))
-				add_gpu_value(gpus[i].name, gpus[i].freq,
+				add_gpu(gpus[i].name, gpus[i].freq,
 					      gpus[i].integrated);
 		}
 	}
@@ -1094,16 +1113,12 @@ static void detect_gpus(void)
 
 static size_t dwidth(const char *s)
 {
-	size_t width = 0;
-
-	for (; *s; s++) {
-		if (((unsigned char)*s & 0xc0) != 0x80)
-			width++;
-	}
-	return width;
+  size_t w = 0;
+	for (; *s; s++) { if (((unsigned char)*s & 0xC0) != 0x80) w++; }
+  return w + yeet_count;
 }
 
-static void build_dots(char *out, size_t n)
+static void paint_dots(char *out, size_t n)
 {
 	static const int colors[] = {90, 91, 92, 93, 94, 95, 96, 97};
 	size_t used = 0;
@@ -1134,7 +1149,7 @@ static void build_dots(char *out, size_t n)
 	}
 }
 
-static void print_info_row(const struct row *r)
+static void print_one(const struct row *r)
 {
 	const char *label = col_label();
 	const char *reset = col_reset();
@@ -1145,15 +1160,15 @@ static void print_info_row(const struct row *r)
 
 static void print_fetch(const char *const *pic, size_t pic_count)
 {
-	size_t art_width = 0;
+	size_t ARTW = 0;
 	size_t info_top = 0;
 	size_t total;
 	size_t i;
 
 	for (i = 0; i < pic_count; i++) {
 		size_t width = dwidth(pic[i]);
-		if (width > art_width)
-			art_width = width;
+		if (width > ARTW)
+			ARTW = width;
 	}
 
 	total = pic_count > (size_t)row_count ? pic_count : (size_t)row_count;
@@ -1163,9 +1178,9 @@ static void print_fetch(const char *const *pic, size_t pic_count)
 		const char *line = i < pic_count ? pic[i] : "";
 		size_t width = dwidth(line);
 
-		printf("%s%*s", line, (int)(art_width - width + 4), "");
+		printf("%s%*s", line, (int)(ARTW - width + 4), "");
 		if (i >= info_top && i - info_top < (size_t)row_count)
-			print_info_row(&rows[i - info_top]);
+			print_one(&rows[i - info_top]);
 		putchar('\n');
 	}
 }
@@ -1175,10 +1190,10 @@ int main(int argc, char **argv)
 	char value[VALUE_LEN];
 	char dots[VALUE_LEN];
 	const char *ascii_path = NULL;
-	const char *const *pic = default_art;
+	const char *const *pic = (const char *const *)ART;
 	char **custom_art = NULL;
-	size_t art_count = sizeof default_art / sizeof default_art[0];
-	int opt;
+	size_t art_count = sizeof ART / sizeof ART[0];
+	int opt, lol = 0;
 
 	while ((opt = getopt_long(argc, argv, "hVa:", opts, NULL)) != -1) {
 		switch (opt) {
@@ -1206,50 +1221,55 @@ int main(int argc, char **argv)
 		pic = (const char *const *)custom_art;
 	}
 
+    lol++;
+    lol--;
+
 	use_color = getenv("NO_COLOR") == NULL;
 	if (getenv("TERM") && strcmp(getenv("TERM"), "dumb") == 0)
 		use_color = 0;
 
-	detect_user(value, sizeof value);
+	read_user(value, sizeof value);
 	add_row(ICON_USER, "usew", "%s", value);
 
-	detect_host(value, sizeof value);
+	read_host(value, sizeof value);
 	add_row(ICON_HOST, "hostnaim", "%s", value);
 
-	detect_os_age(value, sizeof value);
+	read_os_age(value, sizeof value);
 	add_row(ICON_OSAGE, "ows awge", "%s", value);
 
-	detect_uptime(value, sizeof value);
+	read_uptime(value, sizeof value);
 	add_row(ICON_UPTIME, "uptaim", "%s", value);
 
-	detect_distro(value, sizeof value);
+	read_distro(value, sizeof value);
 	add_row(ICON_DISTRO, "distwo", "%s", value);
 
-	detect_kernel(value, sizeof value);
+	read_kernel(value, sizeof value);
 	add_row(ICON_KERNEL, "kewnew", "%s", value);
 
-	detect_wm(value, sizeof value);
+	read_wm(value, sizeof value);
 	add_row(ICON_WM, "windowwm", "%s", value);
 
-	detect_term(value, sizeof value);
+	read_term(value, sizeof value);
 	add_row(ICON_TERM, "tewwminal", "%s", value);
 
-	detect_shell(value, sizeof value);
+	read_shell(value, sizeof value);
 	add_row(ICON_SHELL, "sheww", "%s", value);
 
-	detect_cpu(value, sizeof value);
+	read_cpu(value, sizeof value);
 	add_row(ICON_CPU, "cpuwu", "%s", value);
 
-	detect_gpus();
+	read_gpus();
 
-	detect_disk(value, sizeof value);
+	read_disk(value, sizeof value);
 	add_row(ICON_DISK, "diwsk", "%s", value);
 
-	detect_memory(value, sizeof value);
+	read_mem(value, sizeof value);
 	add_row(ICON_MEM, "mewowy", "%s", value);
 
-	build_dots(dots, sizeof dots);
+	paint_dots(dots, sizeof dots);
 	add_row(ICON_COLORS, "cowors", "%s", dots);
+
+    printf("\n"); // story time got called a fag at school and they thought i would change myself apperently fucking stupid shits
 
 	print_fetch(pic, art_count);
 
@@ -1260,5 +1280,12 @@ int main(int argc, char **argv)
 		free(custom_art);
 	}
 
-	return 0;
+    printf("\n");
+    return idk_what_this_does(0) + Gbl_junk + (weird_ptr != NULL) + tmp_thing + lol;
+    /* when will i get a real job\ */
+    // cloudflare can you please take me in canada im begging you
+    // pretty pleaseeee
+    // pleaseeeeeeee
+    // plsplsplspls
+    // 🥺🥺🥺🥺🥺🥺 3;
 }
