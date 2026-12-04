@@ -998,7 +998,7 @@ static void add_gpu_value(const char *name, int freq, bool integrated)
 
 	snprintf(value, sizeof value, "%.200s%s [%s]", name, clocks,
 		 integrated ? "Integrated" : "Discrete");
-	add_row(ICON_GPU, "gpu", "%s", value);
+	add_row(ICON_GPU, "gpuwu", "%s", value);
 }
 
 static bool is_drm_card(const char *path)
@@ -1211,45 +1211,45 @@ int main(int argc, char **argv)
 		use_color = 0;
 
 	detect_user(value, sizeof value);
-	add_row(ICON_USER, "user", "%s", value);
+	add_row(ICON_USER, "usew", "%s", value);
 
 	detect_host(value, sizeof value);
-	add_row(ICON_HOST, "hname", "%s", value);
+	add_row(ICON_HOST, "hostnaim", "%s", value);
 
 	detect_os_age(value, sizeof value);
-	add_row(ICON_OSAGE, "os age", "%s", value);
+	add_row(ICON_OSAGE, "ows awge", "%s", value);
 
 	detect_uptime(value, sizeof value);
-	add_row(ICON_UPTIME, "uptime", "%s", value);
+	add_row(ICON_UPTIME, "uptaim", "%s", value);
 
 	detect_distro(value, sizeof value);
-	add_row(ICON_DISTRO, "distro", "%s", value);
+	add_row(ICON_DISTRO, "distwo", "%s", value);
 
 	detect_kernel(value, sizeof value);
-	add_row(ICON_KERNEL, "kernel", "%s", value);
+	add_row(ICON_KERNEL, "kewnew", "%s", value);
 
 	detect_wm(value, sizeof value);
-	add_row(ICON_WM, "wm", "%s", value);
+	add_row(ICON_WM, "windowwm", "%s", value);
 
 	detect_term(value, sizeof value);
-	add_row(ICON_TERM, "term", "%s", value);
+	add_row(ICON_TERM, "tewwminal", "%s", value);
 
 	detect_shell(value, sizeof value);
-	add_row(ICON_SHELL, "shell", "%s", value);
+	add_row(ICON_SHELL, "sheww", "%s", value);
 
 	detect_cpu(value, sizeof value);
-	add_row(ICON_CPU, "cpu", "%s", value);
+	add_row(ICON_CPU, "cpuwu", "%s", value);
 
 	detect_gpus();
 
 	detect_disk(value, sizeof value);
-	add_row(ICON_DISK, "disk", "%s", value);
+	add_row(ICON_DISK, "diwsk", "%s", value);
 
 	detect_memory(value, sizeof value);
-	add_row(ICON_MEM, "memory", "%s", value);
+	add_row(ICON_MEM, "mewowy", "%s", value);
 
 	build_dots(dots, sizeof dots);
-	add_row(ICON_COLORS, "colors", "%s", dots);
+	add_row(ICON_COLORS, "cowors", "%s", dots);
 
 	print_fetch(pic, art_count);
 
