@@ -1,8 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
+#if defined(__linux__)
 #define _GNU_SOURCE
+#endif
+
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
-#include <getopt.h>
 #include <glob.h>
 #include <pwd.h>
 #include <stdarg.h>
@@ -12,7 +15,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -75,13 +77,6 @@ static int use_color = 1;
 
 static const char *col_label(void) { return use_color ? "\033[1;95m" : ""; }
 static const char *col_reset(void) { return use_color ? "\033[0m" : ""; }
-
-static const struct option opts[] = {
-	{"help", no_argument, NULL, 'h'},
-	{"version", no_argument, NULL, 'V'},
-	{"ascii", required_argument, NULL, 'a'},
-	{NULL, 0, NULL, 0}
-};
 
 static int idk_what_this_does(int x) { int y = x; y += 0; return y; } // someone PLEASE name these i suck at naming
 
@@ -318,9 +313,10 @@ static bool ask_hyprland(char *out, size_t n)
 	if (strlen(path) >= sizeof addr.sun_path)
 		return false;
 
-	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0)
 		return false;
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
 
 	memset(&addr, 0, sizeof addr);
 	addr.sun_family = AF_UNIX;
@@ -436,11 +432,19 @@ static void read_host(char *out, size_t n)
 
 static long long file_birth(const char *path)
 {
+#if defined(__linux__) && defined(STATX_BTIME) && defined(AT_STATX_SYNC_AS_STAT)
 	struct statx stx;
 
 	if (statx(AT_FDCWD, path, AT_STATX_SYNC_AS_STAT, STATX_BTIME, &stx) == 0 &&
 	    (stx.stx_mask & STATX_BTIME) && stx.stx_btime.tv_sec > 0)
 		return (long long)stx.stx_btime.tv_sec;
+#endif
+	{
+		struct stat st;
+
+		if (stat(path, &st) == 0)
+			return (long long)st.st_mtime;
+	}
 
 	return 0;
 }
@@ -794,24 +798,6 @@ static void read_disk(char *out, size_t n)
 			}
 		}
 		fclose(mounts);
-	}
-
-	if (strcmp(fs, "unknown") == 0) {
-		struct statfs sfs;
-		if (statfs("/", &sfs) == 0) {
-			switch ((unsigned long)sfs.f_type) {
-			case 0xEF53:          copy_str(fs, sizeof fs, "ext4"); break;
-			case 0x9123683E:      copy_str(fs, sizeof fs, "btrfs"); break;
-			case 0x58465342:      copy_str(fs, sizeof fs, "xfs"); break;
-			case 0xF2F52010:      copy_str(fs, sizeof fs, "f2fs"); break;
-			case 0x01021994:      copy_str(fs, sizeof fs, "tmpfs"); break;
-			case 0x2FC12FC1:      copy_str(fs, sizeof fs, "zfs"); break;
-			case 0x794C7630:      copy_str(fs, sizeof fs, "overlay"); break;
-			case 0x5346544E:      copy_str(fs, sizeof fs, "ntfs"); break;
-			case 0x4D44:          copy_str(fs, sizeof fs, "vfat"); break;
-			default: break;
-			}
-		}
 	}
 
 	{
@@ -1193,22 +1179,66 @@ int main(int argc, char **argv)
 	const char *const *pic = (const char *const *)ART;
 	char **custom_art = NULL;
 	size_t art_count = sizeof ART / sizeof ART[0];
-	int opt, lol = 0;
+	int i, lol = 0;
 
-	while ((opt = getopt_long(argc, argv, "hVa:", opts, NULL)) != -1) {
-		switch (opt) {
-		case 'h':
-			print_help();
-			return 0;
-		case 'V':
-			printf("gayfetch %s\n", VERSION);
-			return 0;
-		case 'a':
-			ascii_path = optarg;
+	// no getopt_long here. posix or bust
+	for (i = 1; i < argc; i++) {
+		const char *arg = argv[i];
+
+		if (strcmp(arg, "--") == 0)
 			break;
-		default:
+
+		if (arg[0] == '-' && arg[1] == '-') {
+			if (strcmp(arg, "--help") == 0) {
+				print_help();
+				return 0;
+			}
+			if (strcmp(arg, "--version") == 0) {
+				printf("gayfetch %s\n", VERSION);
+				return 0;
+			}
+			if (strcmp(arg, "--ascii") == 0) {
+				if (++i >= argc) {
+					fputs("gayfetch: --ascii needs a file\n", stderr);
+					return 1;
+				}
+				ascii_path = argv[i];
+				continue;
+			}
+			if (strncmp(arg, "--ascii=", 8) == 0) {
+				ascii_path = arg + 8;
+				continue;
+			}
 			fputs("try gayfetch --help\n", stderr);
 			return 1;
+		}
+
+		if (arg[0] == '-' && arg[1] != '\0') {
+			size_t j;
+
+			for (j = 1; arg[j]; j++) {
+				if (arg[j] == 'h') {
+					print_help();
+					return 0;
+				}
+				if (arg[j] == 'V') {
+					printf("gayfetch %s\n", VERSION);
+					return 0;
+				}
+				if (arg[j] == 'a') {
+					if (arg[j + 1])
+						ascii_path = arg + j + 1;
+					else if (++i < argc)
+						ascii_path = argv[i];
+					else {
+						fputs("gayfetch: -a needs a file\n", stderr);
+						return 1;
+					}
+					break;
+				}
+				fputs("try gayfetch --help\n", stderr);
+				return 1;
+			}
 		}
 	}
 
